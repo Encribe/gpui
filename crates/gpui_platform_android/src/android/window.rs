@@ -287,9 +287,24 @@ impl AndroidWindowState {
     }
 
     pub(crate) fn deliver_input(&self, input: PlatformInput) -> DispatchEventResult {
-        self.input
-            .with(|callback| callback(input))
-            .unwrap_or_default()
+        let result = self
+            .input
+            .with(|callback| callback(input.clone()))
+            .unwrap_or_default();
+        if result.propagate
+            && let PlatformInput::KeyDown(event) = &input
+            && event.keystroke.modifiers.is_subset_of(&gpui::Modifiers::shift())
+            && let Some(key_char) = &event.keystroke.key_char
+        {
+            // Like Wayland, pass a key that no action handled to the focused input.
+            let handler = self.input_handler.borrow_mut().take();
+            if let Some(mut handler) = handler {
+                handler.replace_text_in_range(None, key_char);
+                *self.input_handler.borrow_mut() = Some(handler);
+                return DispatchEventResult { propagate: false, ..result };
+            }
+        }
+        result
     }
 
     pub(crate) fn notify_active_status_change(&self, active: bool) {
